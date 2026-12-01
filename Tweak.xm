@@ -990,6 +990,14 @@ static void MMUpdateLayoutOverlay(UIKeyboardLayoutStar *layout) {
     return %orig(MMFontForStringAndFont(self, font), minFontSize, actualFontSize, width, lineBreakMode);
 }
 
+- (CGSize)sizeWithFont:(UIFont *)font forWidth:(CGFloat)width lineBreakMode:(NSLineBreakMode)lineBreakMode letterSpacing:(CGFloat)letterSpacing {
+    return %orig(MMFontForStringAndFont(self, font), width, lineBreakMode, letterSpacing);
+}
+
+- (CGSize)sizeWithFont:(UIFont *)font constrainedToSize:(CGSize)size lineBreakMode:(NSLineBreakMode)lineBreakMode lineSpacing:(int)lineSpacing {
+    return %orig(MMFontForStringAndFont(self, font), size, lineBreakMode, lineSpacing);
+}
+
 - (CGSize)drawAtPoint:(CGPoint)point withFont:(UIFont *)font {
     return %orig(point, MMFontForStringAndFont(self, font));
 }
@@ -998,12 +1006,24 @@ static void MMUpdateLayoutOverlay(UIKeyboardLayoutStar *layout) {
     return %orig(point, width, MMFontForStringAndFont(self, font), lineBreakMode);
 }
 
+- (CGSize)drawAtPoint:(CGPoint)point forWidth:(CGFloat)width withFont:(UIFont *)font lineBreakMode:(NSLineBreakMode)lineBreakMode letterSpacing:(CGFloat)letterSpacing {
+    return %orig(point, width, MMFontForStringAndFont(self, font), lineBreakMode, letterSpacing);
+}
+
+- (CGSize)drawAtPoint:(CGPoint)point forWidth:(CGFloat)width withFont:(UIFont *)font lineBreakMode:(NSLineBreakMode)lineBreakMode letterSpacing:(CGFloat)letterSpacing includeEmoji:(BOOL)includeEmoji {
+    return %orig(point, width, MMFontForStringAndFont(self, font), lineBreakMode, letterSpacing, includeEmoji);
+}
+
 - (CGSize)drawAtPoint:(CGPoint)point forWidth:(CGFloat)width withFont:(UIFont *)font fontSize:(CGFloat)fontSize lineBreakMode:(NSLineBreakMode)lineBreakMode baselineAdjustment:(UIBaselineAdjustment)baselineAdjustment {
     return %orig(point, width, MMFontForStringAndFont(self, font), fontSize, lineBreakMode, baselineAdjustment);
 }
 
 - (CGSize)drawAtPoint:(CGPoint)point forWidth:(CGFloat)width withFont:(UIFont *)font minFontSize:(CGFloat)minFontSize actualFontSize:(CGFloat *)actualFontSize lineBreakMode:(NSLineBreakMode)lineBreakMode baselineAdjustment:(UIBaselineAdjustment)baselineAdjustment {
     return %orig(point, width, MMFontForStringAndFont(self, font), minFontSize, actualFontSize, lineBreakMode, baselineAdjustment);
+}
+
+- (CGSize)drawAtPoint:(CGPoint)point forWidth:(CGFloat)width withFont:(UIFont *)font minFontSize:(CGFloat)minFontSize actualFontSize:(CGFloat *)actualFontSize lineBreakMode:(NSLineBreakMode)lineBreakMode baselineAdjustment:(UIBaselineAdjustment)baselineAdjustment includeEmoji:(BOOL)includeEmoji {
+    return %orig(point, width, MMFontForStringAndFont(self, font), minFontSize, actualFontSize, lineBreakMode, baselineAdjustment, includeEmoji);
 }
 
 - (CGSize)drawInRect:(CGRect)rect withFont:(UIFont *)font {
@@ -1016,6 +1036,22 @@ static void MMUpdateLayoutOverlay(UIKeyboardLayoutStar *layout) {
 
 - (CGSize)drawInRect:(CGRect)rect withFont:(UIFont *)font lineBreakMode:(NSLineBreakMode)lineBreakMode alignment:(NSTextAlignment)alignment {
     return %orig(rect, MMFontForStringAndFont(self, font), lineBreakMode, alignment);
+}
+
+- (CGSize)drawInRect:(CGRect)rect withFont:(UIFont *)font lineBreakMode:(NSLineBreakMode)lineBreakMode alignment:(NSTextAlignment)alignment lineSpacing:(int)lineSpacing {
+    return %orig(rect, MMFontForStringAndFont(self, font), lineBreakMode, alignment, lineSpacing);
+}
+
+- (CGSize)drawInRect:(CGRect)rect withFont:(UIFont *)font lineBreakMode:(NSLineBreakMode)lineBreakMode alignment:(NSTextAlignment)alignment lineSpacing:(int)lineSpacing includeEmoji:(BOOL)includeEmoji {
+    return %orig(rect, MMFontForStringAndFont(self, font), lineBreakMode, alignment, lineSpacing, includeEmoji);
+}
+
+- (CGSize)drawInRect:(CGRect)rect withFont:(UIFont *)font lineBreakMode:(NSLineBreakMode)lineBreakMode alignment:(NSTextAlignment)alignment lineSpacing:(int)lineSpacing includeEmoji:(BOOL)includeEmoji truncationRect:(CGRect *)truncationRect {
+    return %orig(rect, MMFontForStringAndFont(self, font), lineBreakMode, alignment, lineSpacing, includeEmoji, truncationRect);
+}
+
+- (CGSize)_drawInRect:(CGRect)rect withFont:(UIFont *)font lineBreakMode:(NSLineBreakMode)lineBreakMode alignment:(NSTextAlignment)alignment lineSpacing:(int)lineSpacing includeEmoji:(BOOL)includeEmoji truncationRect:(CGRect *)truncationRect {
+    return %orig(rect, MMFontForStringAndFont(self, font), lineBreakMode, alignment, lineSpacing, includeEmoji, truncationRect);
 }
 
 %end
@@ -1054,6 +1090,32 @@ static CFAttributedStringRef MMPatchAttributedStringIfNeeded(CFAttributedStringR
             %orig(f);
             return;
         }
+    }
+    %orig;
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window) {
+        if (self.attributedText && MMStringHasMyanmar(self.attributedText.string)) {
+            CGFloat baseSz = self.font ? self.font.pointSize : 15.0;
+            CFAttributedStringRef patched = MMPatchAttributedStringIfNeeded((__bridge CFAttributedStringRef)self.attributedText, baseSz, YES);
+            if (patched) {
+                self.attributedText = (__bridge NSAttributedString *)patched;
+                CFRelease(patched);
+            }
+        }
+        if (MMStringHasMyanmar(self.text)) {
+            UIFont *f = MMSubstituteUIFont(self.font);
+            if (f && f != self.font) self.font = f;
+        }
+    }
+}
+
+- (void)layoutSubviews {
+    if (MMStringHasMyanmar(self.text)) {
+        UIFont *f = MMSubstituteUIFont(self.font);
+        if (f && f != self.font) self.font = f;
     }
     %orig;
 }
@@ -1611,9 +1673,43 @@ static CTFontRef replaced_CTFontCreateForCharactersWithLanguage(CTFontRef curren
         CTFontRef mm = MMCreateMyanmarCTFont(currentFont);
         if (mm) return mm;
     }
-    return orig_CTFontCreateForCharactersWithLanguage
+    CTFontRef res = orig_CTFontCreateForCharactersWithLanguage
         ? orig_CTFontCreateForCharactersWithLanguage(currentFont, characters, length, language)
         : NULL;
+    if ((!res || MMIsLastResortFont(res)) && characters && length > 0) {
+        CFIndex scan = (length > 64) ? 64 : length;
+        for (CFIndex i = 0; i < scan; i++) {
+            if (MMIsMyanmarUniChar(characters[i])) {
+                CTFontRef mm = MMCreateMyanmarCTFont(currentFont);
+                if (mm) {
+                    if (res) CFRelease(res);
+                    return mm;
+                }
+                break;
+            }
+        }
+    }
+    return res;
+}
+
+static CTFontRef (*orig_CTFontCreateCopyWithSymbolicTraits)(CTFontRef font, CGFloat size, const CGAffineTransform *matrix, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask) = NULL;
+static CTFontRef replaced_CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size, const CGAffineTransform *matrix, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask) {
+    CTFontRef res = orig_CTFontCreateCopyWithSymbolicTraits
+        ? orig_CTFontCreateCopyWithSymbolicTraits(font, size, matrix, symTraitValue, symTraitMask)
+        : NULL;
+    if (!res && font) {
+        CFStringRef ps = CTFontCopyPostScriptName(font);
+        BOOL isTarget = (ps && MMNameMatchesTargetFont(ps));
+        if (ps) CFRelease(ps);
+        if (isTarget) {
+            MMEnsureFontLoaded();
+            if (gMMCGFont) {
+                CGFloat sz = (size > 0.0) ? size : CTFontGetSize(font);
+                return CTFontCreateWithGraphicsFont(gMMCGFont, (sz > 0.0 ? sz : 15.0), matrix, NULL);
+            }
+        }
+    }
+    return res;
 }
 
 static CFAttributedStringRef MMPatchAttributedStringIfNeeded(CFAttributedStringRef attrStr, CGFloat fallbackSize, BOOL preferUIFont) {
@@ -1658,28 +1754,50 @@ static CFAttributedStringRef MMPatchAttributedStringIfNeeded(CFAttributedStringR
                 }
             }
             CFIndex runLen = idx - runStart;
-            CFTypeRef rawFontAttr = CFAttributedStringGetAttribute(mut, runStart, kCTFontAttributeName, NULL);
-            BOOL alreadyTarget = NO;
+            CFTypeRef rawCTAttr = CFAttributedStringGetAttribute(mut, runStart, kCTFontAttributeName, NULL);
+            CFTypeRef rawNSAttr = CFAttributedStringGetAttribute(mut, runStart, CFSTR("NSFont"), NULL);
+            BOOL ctAlready = NO;
+            BOOL nsAlready = NO;
             CGFloat fontSize = defaultSz;
 
-            if (rawFontAttr) {
-                if (CFGetTypeID(rawFontAttr) == CTFontGetTypeID()) {
-                    CTFontRef curCT = (CTFontRef)rawFontAttr;
+            if (rawCTAttr) {
+                if (CFGetTypeID(rawCTAttr) == CTFontGetTypeID()) {
+                    CTFontRef curCT = (CTFontRef)rawCTAttr;
                     fontSize = CTFontGetSize(curCT);
                     if (gMMFontPSNameCF) {
                         CFStringRef curPS = CTFontCopyPostScriptName(curCT);
                         if (curPS) {
-                            alreadyTarget = CFEqual(curPS, gMMFontPSNameCF);
+                            ctAlready = CFEqual(curPS, gMMFontPSNameCF);
                             CFRelease(curPS);
                         }
                     }
                 } else {
-                    id objAttr = (__bridge id)rawFontAttr;
+                    id objAttr = (__bridge id)rawCTAttr;
                     if ([objAttr isKindOfClass:[UIFont class]]) {
                         UIFont *uf = (UIFont *)objAttr;
                         fontSize = uf.pointSize;
                         if (targetPS.length > 0 && [uf.fontName caseInsensitiveCompare:targetPS] == NSOrderedSame) {
-                            alreadyTarget = YES;
+                            ctAlready = YES;
+                        }
+                    }
+                }
+            }
+            if (rawNSAttr) {
+                id objNS = (__bridge id)rawNSAttr;
+                if ([objNS isKindOfClass:[UIFont class]]) {
+                    UIFont *uf = (UIFont *)objNS;
+                    if (!rawCTAttr) fontSize = uf.pointSize;
+                    if (targetPS.length > 0 && [uf.fontName caseInsensitiveCompare:targetPS] == NSOrderedSame) {
+                        nsAlready = YES;
+                    }
+                } else if (CFGetTypeID(rawNSAttr) == CTFontGetTypeID()) {
+                    CTFontRef curCT = (CTFontRef)rawNSAttr;
+                    if (!rawCTAttr) fontSize = CTFontGetSize(curCT);
+                    if (gMMFontPSNameCF) {
+                        CFStringRef curPS = CTFontCopyPostScriptName(curCT);
+                        if (curPS) {
+                            nsAlready = CFEqual(curPS, gMMFontPSNameCF);
+                            CFRelease(curPS);
                         }
                     }
                 }
@@ -1687,20 +1805,19 @@ static CFAttributedStringRef MMPatchAttributedStringIfNeeded(CFAttributedStringR
 
             if (fontSize <= 0.0) fontSize = defaultSz;
 
-            if (!alreadyTarget) {
-                if (preferUIFont) {
-                    UIFont *mmUI = MMTargetUIFont(fontSize);
-                    if (mmUI) {
-                        CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), kCTFontAttributeName, (__bridge CFTypeRef)mmUI);
-                        changed = YES;
-                    }
-                } else {
-                    CTFontRef mmFont = CTFontCreateWithGraphicsFont(gMMCGFont, fontSize, NULL, NULL);
-                    if (mmFont) {
-                        CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), kCTFontAttributeName, mmFont);
-                        CFRelease(mmFont);
-                        changed = YES;
-                    }
+            if (!ctAlready) {
+                CTFontRef mmFont = CTFontCreateWithGraphicsFont(gMMCGFont, fontSize, NULL, NULL);
+                if (mmFont) {
+                    CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), kCTFontAttributeName, mmFont);
+                    CFRelease(mmFont);
+                    changed = YES;
+                }
+            }
+            if (!nsAlready && (preferUIFont || rawNSAttr)) {
+                UIFont *mmUI = MMTargetUIFont(fontSize);
+                if (mmUI) {
+                    CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), CFSTR("NSFont"), (__bridge CFTypeRef)mmUI);
+                    changed = YES;
                 }
             }
         } else {
@@ -1785,6 +1902,10 @@ static CTFramesetterRef replaced_CTFramesetterCreateWithAttributedString(CFAttri
     void *symForCharsLang = dlsym(RTLD_DEFAULT, "CTFontCreateForCharactersWithLanguage");
     if (symForCharsLang) {
         MSHookFunction(symForCharsLang, (void *)replaced_CTFontCreateForCharactersWithLanguage, (void **)&orig_CTFontCreateForCharactersWithLanguage);
+    }
+    void *symCopyTraits = dlsym(RTLD_DEFAULT, "CTFontCreateCopyWithSymbolicTraits");
+    if (symCopyTraits) {
+        MSHookFunction(symCopyTraits, (void *)replaced_CTFontCreateCopyWithSymbolicTraits, (void **)&orig_CTFontCreateCopyWithSymbolicTraits);
     }
     void *symLineAttr = dlsym(RTLD_DEFAULT, "CTLineCreateWithAttributedString");
     if (symLineAttr) {
