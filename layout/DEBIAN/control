@@ -1,0 +1,9 @@
+Package: com.myanmar.pyidaungsu6
+Name: Pyidaungsu & MM Keyboard (iOS 6)
+Depends: mobilesubstrate, firmware (>= 6.0), firmware (<< 7.0)
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: All-in-one Myanmar Unicode font fallback & smart keyboard overlay for iPhone 4s on iOS 6.1.x.
+Maintainer: Myanmar iOS6 User
+Author: Myanmar iOS6 User
+Section: System
