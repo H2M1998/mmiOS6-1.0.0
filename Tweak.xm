@@ -5,6 +5,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#include <pthread.h>
 #include <substrate.h>
 
 #define kMMOverlayTag 61401
@@ -911,17 +912,32 @@ static CFAttributedStringRef MMPatchAttributedStringIfNeeded(CFAttributedStringR
 
 %end
 
-static __thread BOOL gInMMAttrDraw = NO;
+static pthread_key_t gMMAttrDrawKey;
+static pthread_once_t gMMAttrDrawOnce = PTHREAD_ONCE_INIT;
+
+static void MMInitAttrDrawKey(void) {
+    pthread_key_create(&gMMAttrDrawKey, NULL);
+}
+
+static BOOL MMIsInAttrDraw(void) {
+    pthread_once(&gMMAttrDrawOnce, MMInitAttrDrawKey);
+    return pthread_getspecific(gMMAttrDrawKey) != NULL;
+}
+
+static void MMSetInAttrDraw(BOOL inDraw) {
+    pthread_once(&gMMAttrDrawOnce, MMInitAttrDrawKey);
+    pthread_setspecific(gMMAttrDrawKey, inDraw ? (void *)1 : NULL);
+}
 
 %hook NSAttributedString
 
 - (void)drawInRect:(CGRect)rect {
-    if (!gInMMAttrDraw) {
+    if (!MMIsInAttrDraw()) {
         CFAttributedStringRef patched = MMPatchAttributedStringIfNeeded((__bridge CFAttributedStringRef)self, 15.0, YES);
         if (patched) {
-            gInMMAttrDraw = YES;
+            MMSetInAttrDraw(YES);
             [(__bridge NSAttributedString *)patched drawInRect:rect];
-            gInMMAttrDraw = NO;
+            MMSetInAttrDraw(NO);
             CFRelease(patched);
             return;
         }
@@ -930,12 +946,12 @@ static __thread BOOL gInMMAttrDraw = NO;
 }
 
 - (void)drawAtPoint:(CGPoint)point {
-    if (!gInMMAttrDraw) {
+    if (!MMIsInAttrDraw()) {
         CFAttributedStringRef patched = MMPatchAttributedStringIfNeeded((__bridge CFAttributedStringRef)self, 15.0, YES);
         if (patched) {
-            gInMMAttrDraw = YES;
+            MMSetInAttrDraw(YES);
             [(__bridge NSAttributedString *)patched drawAtPoint:point];
-            gInMMAttrDraw = NO;
+            MMSetInAttrDraw(NO);
             CFRelease(patched);
             return;
         }
@@ -944,12 +960,12 @@ static __thread BOOL gInMMAttrDraw = NO;
 }
 
 - (void)drawWithRect:(CGRect)rect options:(NSStringDrawingOptions)options context:(NSStringDrawingContext *)context {
-    if (!gInMMAttrDraw) {
+    if (!MMIsInAttrDraw()) {
         CFAttributedStringRef patched = MMPatchAttributedStringIfNeeded((__bridge CFAttributedStringRef)self, 15.0, YES);
         if (patched) {
-            gInMMAttrDraw = YES;
+            MMSetInAttrDraw(YES);
             [(__bridge NSAttributedString *)patched drawWithRect:rect options:options context:context];
-            gInMMAttrDraw = NO;
+            MMSetInAttrDraw(NO);
             CFRelease(patched);
             return;
         }
@@ -958,12 +974,12 @@ static __thread BOOL gInMMAttrDraw = NO;
 }
 
 - (CGRect)boundingRectWithSize:(CGSize)size options:(NSStringDrawingOptions)options context:(NSStringDrawingContext *)context {
-    if (!gInMMAttrDraw) {
+    if (!MMIsInAttrDraw()) {
         CFAttributedStringRef patched = MMPatchAttributedStringIfNeeded((__bridge CFAttributedStringRef)self, 15.0, YES);
         if (patched) {
-            gInMMAttrDraw = YES;
+            MMSetInAttrDraw(YES);
             CGRect r = [(__bridge NSAttributedString *)patched boundingRectWithSize:size options:options context:context];
-            gInMMAttrDraw = NO;
+            MMSetInAttrDraw(NO);
             CFRelease(patched);
             return r;
         }
@@ -972,12 +988,12 @@ static __thread BOOL gInMMAttrDraw = NO;
 }
 
 - (CGSize)size {
-    if (!gInMMAttrDraw) {
+    if (!MMIsInAttrDraw()) {
         CFAttributedStringRef patched = MMPatchAttributedStringIfNeeded((__bridge CFAttributedStringRef)self, 15.0, YES);
         if (patched) {
-            gInMMAttrDraw = YES;
+            MMSetInAttrDraw(YES);
             CGSize s = [(__bridge NSAttributedString *)patched size];
-            gInMMAttrDraw = NO;
+            MMSetInAttrDraw(NO);
             CFRelease(patched);
             return s;
         }
