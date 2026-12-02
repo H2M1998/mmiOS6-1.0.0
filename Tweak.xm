@@ -416,10 +416,13 @@ static void MMInsertMyanmarText(NSString *text) {
         if (useRecent) {
             prevChar = gMMRecentBuf[gMMRecentLen - 1];
             prev2Char = (gMMRecentLen >= 2) ? gMMRecentBuf[gMMRecentLen - 2] : 0;
+        } else if (prev2Char == 0 && gMMRecentLen >= 2 && gMMRecentBuf[gMMRecentLen - 1] == prevChar) {
+            prev2Char = gMMRecentBuf[gMMRecentLen - 2];
         }
 
         // Visual-order E vowel (U+1031) + Consonant -> Consonant + U+1031
-        if (prevChar == 0x1031 && MMIsConsonant(newChar)) {
+        // Only reorder when U+1031 is NOT already attached to a preceding consonant or medial (e.g. လေ + င -> လေင)
+        if (prevChar == 0x1031 && MMIsConsonant(newChar) && !(MMIsConsonant(prev2Char) || MMIsMedial(prev2Char))) {
             [impl deleteFromInput];
             [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x1031]];
             if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x1031) gMMRecentLen--;
@@ -436,8 +439,25 @@ static void MMInsertMyanmarText(NSString *text) {
             MMRecentPushChar(0x1031);
             return;
         }
-        // Medial Ra (U+103C) typed before Consonant -> Consonant + U+103C
-        if (prevChar == 0x103C && MMIsConsonant(newChar)) {
+        // Medial Ra (U+103C) typed before Consonant -> Consonant + U+103C (or U+1031+U+103C+C -> C+U+103C+U+1031)
+        // Only reorder when U+103C is NOT already attached to a preceding consonant (e.g. ခြ + င -> ခြင)
+        if (prevChar == 0x103C && MMIsConsonant(newChar) && !MMIsConsonant(prev2Char)) {
+            if (prev2Char == 0x1031) {
+                unichar prev3Char = (gMMRecentLen >= 3 && gMMRecentBuf[gMMRecentLen - 1] == 0x103C && gMMRecentBuf[gMMRecentLen - 2] == 0x1031)
+                    ? gMMRecentBuf[gMMRecentLen - 3] : 0;
+                if (!(MMIsConsonant(prev3Char) || MMIsMedial(prev3Char))) {
+                    [impl deleteFromInput];
+                    [impl deleteFromInput];
+                    [impl addInputString:[NSString stringWithFormat:@"%C%C%C", newChar, (unichar)0x103C, (unichar)0x1031]];
+                    if (gMMRecentLen >= 2 && gMMRecentBuf[gMMRecentLen - 1] == 0x103C && gMMRecentBuf[gMMRecentLen - 2] == 0x1031) {
+                        gMMRecentLen -= 2;
+                    }
+                    MMRecentPushChar(newChar);
+                    MMRecentPushChar(0x103C);
+                    MMRecentPushChar(0x1031);
+                    return;
+                }
+            }
             [impl deleteFromInput];
             [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x103C]];
             if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x103C) gMMRecentLen--;
@@ -461,6 +481,108 @@ static void MMInsertMyanmarText(NSString *text) {
     }
 
     [impl addInputString:text];
+}
+
+static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFloat fontSize) {
+    MMEnsureFontLoaded();
+    if (!gMMCGFont || btnSize.width <= 4.0 || btnSize.height <= 4.0 || fontSize <= 1.0) {
+        return nil;
+    }
+
+    CTFontRef ctFont = CTFontCreateWithGraphicsFont(gMMCGFont, fontSize, NULL, NULL);
+    if (!ctFont) return nil;
+
+    UniChar chars[2] = { 0x25CC, markChar };
+    CGGlyph glyphs[2] = { 0, 0 };
+    if (!CTFontGetGlyphsForCharacters(ctFont, chars, glyphs, 2) || glyphs[0] == 0 || glyphs[1] == 0) {
+        CFRelease(ctFont);
+        return nil;
+    }
+
+    CTFontRef circleFont = NULL;
+    CGRect circleBox = CGRectZero;
+    CGRect markBox = CGRectZero;
+    CGPoint circlePos = CGPointZero;
+    CGPoint markPos = CGPointZero;
+    CGRect unionRect = CGRectZero;
+
+    if (markChar == 0x103C) {
+        // Pyidaungsu-AAT does not reorder U+103C around U+25CC; compose dotted circle inside ra.med's cavity
+        circleFont = CTFontCreateWithGraphicsFont(gMMCGFont, fontSize * 0.76, NULL, NULL);
+        if (!circleFont) {
+            CFRelease(ctFont);
+            return nil;
+        }
+        CTFontGetBoundingRectsForGlyphs(circleFont, (CTFontOrientation)0, &glyphs[0], &circleBox, 1);
+        CTFontGetBoundingRectsForGlyphs(ctFont, (CTFontOrientation)0, &glyphs[1], &markBox, 1);
+        if (CGRectIsEmpty(circleBox) || CGRectIsEmpty(markBox)) {
+            CFRelease(circleFont);
+            CFRelease(ctFont);
+            return nil;
+        }
+        CGFloat targetCX = CGRectGetMinX(markBox) + markBox.size.width * 0.52;
+        CGFloat targetCY = CGRectGetMinY(markBox) + markBox.size.height * 0.49;
+        markPos = CGPointZero;
+        circlePos = CGPointMake(targetCX - CGRectGetMidX(circleBox), targetCY - CGRectGetMidY(circleBox));
+        unionRect = CGRectUnion(markBox, CGRectOffset(circleBox, circlePos.x, circlePos.y));
+    } else {
+        // Center below-base marks (0x102F, 0x1030) symmetrically beneath U+25CC without lineHeight clipping
+        CTFontGetBoundingRectsForGlyphs(ctFont, (CTFontOrientation)0, &glyphs[0], &circleBox, 1);
+        CTFontGetBoundingRectsForGlyphs(ctFont, (CTFontOrientation)0, &glyphs[1], &markBox, 1);
+        if (CGRectIsEmpty(circleBox) || CGRectIsEmpty(markBox)) {
+            CFRelease(ctFont);
+            return nil;
+        }
+        CGFloat gap = fontSize * 0.06;
+        circlePos = CGPointZero;
+        markPos = CGPointMake(CGRectGetMidX(circleBox) - CGRectGetMidX(markBox),
+                              CGRectGetMinY(circleBox) - gap - CGRectGetMaxY(markBox));
+        unionRect = CGRectUnion(circleBox, CGRectOffset(markBox, markPos.x, markPos.y));
+    }
+
+    CGFloat availW = btnSize.width - 6.0;
+    CGFloat availH = btnSize.height - 6.0;
+    if (availW <= 1.0 || availH <= 1.0 || CGRectIsEmpty(unionRect) || unionRect.size.width <= 0.0 || unionRect.size.height <= 0.0) {
+        if (circleFont) CFRelease(circleFont);
+        CFRelease(ctFont);
+        return nil;
+    }
+
+    CGFloat scaleX = availW / unionRect.size.width;
+    CGFloat scaleY = availH / unionRect.size.height;
+    CGFloat fitScale = (scaleX < scaleY) ? scaleX : scaleY;
+    if (fitScale > 1.0) fitScale = 1.0;
+
+    CGFloat tx = (btnSize.width - unionRect.size.width * fitScale) * 0.5 - unionRect.origin.x * fitScale;
+    CGFloat ty = (btnSize.height - unionRect.size.height * fitScale) * 0.5 - unionRect.origin.y * fitScale;
+
+    UIGraphicsBeginImageContextWithOptions(btnSize, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (!ctx) {
+        UIGraphicsEndImageContext();
+        if (circleFont) CFRelease(circleFont);
+        CFRelease(ctFont);
+        return nil;
+    }
+
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, 0.0, btnSize.height);
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+    CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+    CGContextSetFillColorWithColor(ctx, [UIColor blackColor].CGColor);
+    CGContextTranslateCTM(ctx, tx, ty);
+    CGContextScaleCTM(ctx, fitScale, fitScale);
+
+    CTFontDrawGlyphs(circleFont ? circleFont : ctFont, &glyphs[0], &circlePos, 1, ctx);
+    CTFontDrawGlyphs(ctFont, &glyphs[1], &markPos, 1, ctx);
+
+    CGContextRestoreGState(ctx);
+    UIImage *result = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+
+    if (circleFont) CFRelease(circleFont);
+    CFRelease(ctFont);
+    return result;
 }
 
 @interface MMKeyboardOverlayView : UIView <UIInputViewAudioFeedback>
@@ -517,7 +639,9 @@ static void MMInsertMyanmarText(NSString *text) {
     if (self) {
         self.tag = kMMOverlayTag;
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.backgroundColor = [UIColor colorWithRed:0.78 green:0.80 blue:0.83 alpha:1.0];
+        self.backgroundColor = [UIColor colorWithRed:0.74 green:0.77 blue:0.81 alpha:1.0];
+        self.userInteractionEnabled = YES;
+        self.exclusiveTouch = YES;
         self.layerIndex = 0;
         _lastBuiltSize = CGSizeZero;
         _lastBuiltLayer = -1;
@@ -528,6 +652,13 @@ static void MMInsertMyanmarText(NSString *text) {
     }
     return self;
 }
+
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    // Swallow touches in gaps so underlying UIKeyboardLayoutStar never pops up English keys
+}
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {}
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {}
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {}
 
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -692,23 +823,32 @@ static void MMInsertMyanmarText(NSString *text) {
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height)];
     container.backgroundColor = [UIColor clearColor];
 
+    BOOL isWide = (width >= 500.0);
+    CGFloat outerPadX = isWide ? 6.0 : 3.0;
+    CGFloat outerPadY = isWide ? 8.0 : 6.0;
+    CGFloat gapX = isWide ? 6.0 : 3.0;
+    CGFloat gapY = isWide ? 8.0 : 7.0;
+    CGFloat rowHeight = (height - (outerPadY * 2.0) - (gapY * (rows.count - 1))) / rows.count;
+
+    CGFloat mmFontSize = isWide ? (rowHeight * 0.42) : 18.0;
+    if (isWide && mmFontSize < 21.0) mmFontSize = 21.0;
+    if (isWide && mmFontSize > 26.0) mmFontSize = 26.0;
+    CGFloat sysFontSize = isWide ? (mmFontSize - 1.0) : 17.5;
+    CGFloat actFontSize = isWide ? (rowHeight * 0.28) : 13.5;
+    if (isWide && actFontSize < 15.0) actFontSize = 15.0;
+    if (isWide && actFontSize > 18.0) actFontSize = 18.0;
+
     MMEnsureFontLoaded();
     NSString *psName = gMMFontPSNameCF ? (__bridge NSString *)gMMFontPSNameCF : kMMFontPSName;
-    UIFont *cachedMMFont = (psName.length > 0) ? MMTargetUIFont(16.0) : nil;
-    UIFont *cachedSysFont = [UIFont systemFontOfSize:16.0];
-    UIFont *cachedActionFont = [UIFont boldSystemFontOfSize:13.0];
+    UIFont *cachedMMFont = (psName.length > 0) ? MMTargetUIFont(mmFontSize) : nil;
+    UIFont *cachedSysFont = [UIFont systemFontOfSize:sysFontSize];
+    UIFont *cachedActionFont = [UIFont boldSystemFontOfSize:actFontSize];
 
     UIColor *normalBg = [UIColor whiteColor];
-    UIColor *actionBg = [UIColor colorWithRed:0.65 green:0.68 blue:0.73 alpha:1.0];
+    UIColor *actionBg = [UIColor colorWithRed:0.64 green:0.68 blue:0.74 alpha:1.0];
     UIColor *shiftActiveBg = [UIColor colorWithRed:0.20 green:0.45 blue:0.86 alpha:1.0];
-    UIColor *borderCol = [UIColor colorWithWhite:0.55 alpha:0.9];
+    UIColor *borderCol = [UIColor colorWithWhite:0.42 alpha:1.0];
     UIColor *shadowCol = [UIColor blackColor];
-
-    CGFloat outerPadX = 3.0;
-    CGFloat outerPadY = 6.0;
-    CGFloat gapX = 3.0;
-    CGFloat gapY = 7.0;
-    CGFloat rowHeight = (height - (outerPadY * 2.0) - (gapY * (rows.count - 1))) / rows.count;
 
     for (NSUInteger r = 0; r < rows.count; r++) {
         NSArray<NSDictionary *> *row = rows[r];
@@ -729,14 +869,15 @@ static void MMInsertMyanmarText(NSString *text) {
 
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
             btn.frame = CGRectMake(floorf(x), floorf(y), floorf(kw), floorf(rowHeight));
-            btn.layer.cornerRadius = 5.0;
+            btn.exclusiveTouch = YES;
+            btn.layer.cornerRadius = isWide ? 6.0 : 5.0;
             btn.layer.borderWidth = 0.5;
             btn.layer.borderColor = borderCol.CGColor;
             btn.layer.shadowColor = shadowCol.CGColor;
             btn.layer.shadowOffset = CGSizeMake(0.0, 1.0);
-            btn.layer.shadowOpacity = 0.20;
+            btn.layer.shadowOpacity = 0.28;
             btn.layer.shadowRadius = 0.0;
-            btn.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:btn.bounds cornerRadius:5.0].CGPath;
+            btn.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:btn.bounds cornerRadius:(isWide ? 6.0 : 5.0)].CGPath;
 
             BOOL isAction = (ktype != 0 && ktype != 5);
             UIColor *baseBg = normalBg;
@@ -746,7 +887,7 @@ static void MMInsertMyanmarText(NSString *text) {
                     [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
                 } else {
                     baseBg = actionBg;
-                    [btn setTitleColor:[UIColor colorWithWhite:0.12 alpha:1.0] forState:UIControlStateNormal];
+                    [btn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
                 }
                 btn.titleLabel.font = cachedActionFont;
                 btn.titleLabel.adjustsFontSizeToFitWidth = YES;
@@ -762,7 +903,23 @@ static void MMInsertMyanmarText(NSString *text) {
             }
             btn.backgroundColor = baseBg;
 
-            [btn setTitle:k[@"l"] forState:UIControlStateNormal];
+            UIImage *customKeyImg = nil;
+            if (ktype == 0) {
+                NSString *outStr = k[@"o"];
+                if (outStr.length == 1) {
+                    unichar outCh = [outStr characterAtIndex:0];
+                    if (outCh == 0x103C || outCh == 0x102F || outCh == 0x1030) {
+                        customKeyImg = MMRenderCombiningKeyImage(outCh, btn.bounds.size, mmFontSize);
+                    }
+                }
+            }
+            if (customKeyImg) {
+                [btn setImage:customKeyImg forState:UIControlStateNormal];
+                btn.adjustsImageWhenHighlighted = NO;
+                btn.accessibilityLabel = k[@"l"];
+            } else {
+                [btn setTitle:k[@"l"] forState:UIControlStateNormal];
+            }
             objc_setAssociatedObject(btn, "mmKeyDef", k, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(btn, "mmBaseBg", baseBg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [btn addTarget:self action:@selector(onKeyTouchDown:) forControlEvents:UIControlEventTouchDown];
@@ -964,6 +1121,42 @@ static void MMUpdateLayoutOverlay(UIKeyboardLayoutStar *layout) {
 - (void)showKeyboardType:(int)type withAppearance:(int)appearance {
     %orig;
     MMUpdateLayoutOverlay(self);
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    MMKeyboardOverlayView *existing = (MMKeyboardOverlayView *)[self viewWithTag:kMMOverlayTag];
+    if (existing && !existing.hidden && existing.userInteractionEnabled) {
+        CGPoint pt = [self convertPoint:point toView:existing];
+        if (CGRectContainsPoint(existing.bounds, pt)) {
+            UIView *hit = [existing hitTest:pt withEvent:event];
+            return hit ? hit : existing;
+        }
+    }
+    return %orig;
+}
+
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    MMKeyboardOverlayView *existing = (MMKeyboardOverlayView *)[self viewWithTag:kMMOverlayTag];
+    if (existing && !existing.hidden) return;
+    %orig;
+}
+
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    MMKeyboardOverlayView *existing = (MMKeyboardOverlayView *)[self viewWithTag:kMMOverlayTag];
+    if (existing && !existing.hidden) return;
+    %orig;
+}
+
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    MMKeyboardOverlayView *existing = (MMKeyboardOverlayView *)[self viewWithTag:kMMOverlayTag];
+    if (existing && !existing.hidden) return;
+    %orig;
+}
+
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    MMKeyboardOverlayView *existing = (MMKeyboardOverlayView *)[self viewWithTag:kMMOverlayTag];
+    if (existing && !existing.hidden) return;
+    %orig;
 }
 
 %end
