@@ -109,11 +109,11 @@ static NSString *MMResolvedPSName(void) {
 }
 
 static CGFloat MMAdjustedFontSize(CGFloat size) {
-    if (size <= 0.0) return 16.0;
-    if (size < 16.5) {
-        CGFloat boosted = size * 1.16;
-        if (boosted < size + 1.5) boosted = size + 1.5;
-        if (boosted > 18.0) boosted = 18.0;
+    if (size <= 0.0) return 17.5;
+    if (size < 18.5) {
+        CGFloat boosted = size * 1.24;
+        if (boosted < size + 2.5) boosted = size + 2.5;
+        if (boosted > 21.0) boosted = 21.0;
         return round(boosted * 2.0) / 2.0;
     }
     return size;
@@ -262,7 +262,7 @@ static void MMInjectWebFontHelper(id targetView, BOOL rescanOnly) {
         "s.appendChild(document.createTextNode(\"@font-face{font-family:'MMWebFont';font-weight:normal;font-style:normal;src:%@;}@font-face{font-family:'MMWebFont';font-weight:bold;font-style:normal;src:%@;}\"));"
         "(document.head||document.documentElement).appendChild(s);"
         "}"
-        "function applyEl(el){if(!el||!el.style)return;if(el.tagName==='SCRIPT'||el.tagName==='STYLE'||el.tagName==='NOSCRIPT')return;ensureStyle();if(!el.style.fontFamily||el.style.fontFamily.indexOf('MMWebFont')===-1){el.style.setProperty('font-family',f,'important');}if(!el.getAttribute('data-mm-styled')&&!el.isContentEditable&&el.contentEditable!=='true'&&!(document.body&&document.body.isContentEditable)&&el.tagName!=='INPUT'&&el.tagName!=='TEXTAREA'){el.setAttribute('data-mm-styled','1');var p=el.parentNode,anc=false;while(p&&p.nodeType===1){if(p.getAttribute&&p.getAttribute('data-mm-styled')){anc=true;break;}p=p.parentNode;}var cs=window.getComputedStyle?window.getComputedStyle(el,null):null;if(cs){if(!anc){var sz=parseFloat(cs.fontSize);if(sz>0&&sz<20){var nsz=Math.min(22,Math.round(Math.max(sz*1.18,sz+2.0)*10)/10);if(nsz>sz+0.2){el.style.setProperty('font-size',nsz+'px','important');var lh=parseFloat(cs.lineHeight);if(lh>0&&lh<nsz*1.32){el.style.setProperty('line-height',(Math.round(nsz*1.36*10)/10)+'px','important');}}}}var fw=cs.fontWeight;var isB=(fw==='bold'||fw==='bolder'||parseInt(fw,10)>=600);var dpr=window.devicePixelRatio||1;var sw=isB?(dpr>=2?'0.45px':'0.30px'):(dpr>=2?'0.28px':'0.18px');el.style.setProperty('-webkit-text-stroke-width',sw,'important');el.style.setProperty('-webkit-text-stroke-color','currentColor','important');el.style.setProperty('-webkit-font-smoothing','subpixel-antialiased','important');if(!isB&&(fw==='normal'||fw==='400'||parseInt(fw,10)<400)){el.style.setProperty('font-weight','500','important');}}}}"
+        "function applyEl(el){if(!el||!el.style)return;if(el.tagName==='SCRIPT'||el.tagName==='STYLE'||el.tagName==='NOSCRIPT')return;ensureStyle();if(!el.style.fontFamily||el.style.fontFamily.indexOf('MMWebFont')===-1){el.style.setProperty('font-family',f,'important');}if(!el.getAttribute('data-mm-styled')&&!el.isContentEditable&&el.contentEditable!=='true'&&!(document.body&&document.body.isContentEditable)&&el.tagName!=='INPUT'&&el.tagName!=='TEXTAREA'){el.setAttribute('data-mm-styled','1');var p=el.parentNode,anc=false;while(p&&p.nodeType===1){if(p.getAttribute&&p.getAttribute('data-mm-styled')){anc=true;break;}p=p.parentNode;}var cs=window.getComputedStyle?window.getComputedStyle(el,null):null;if(cs){if(!anc){var sz=parseFloat(cs.fontSize);if(sz>0&&sz<22){var nsz=Math.min(24,Math.round(Math.max(sz*1.28,sz+3.5)*10)/10);if(nsz>sz+0.2){el.style.setProperty('font-size',nsz+'px','important');var lh=parseFloat(cs.lineHeight);if(lh>0&&lh<nsz*1.36){el.style.setProperty('line-height',(Math.round(nsz*1.40*10)/10)+'px','important');}}}}var fw=cs.fontWeight;var isB=(fw==='bold'||fw==='bolder'||parseInt(fw,10)>=600);var dpr=window.devicePixelRatio||1;var sw=isB?(dpr>=2?'0.68px':'0.45px'):(dpr>=2?'0.45px':'0.28px');el.style.setProperty('-webkit-text-stroke-width',sw,'important');el.style.setProperty('-webkit-text-stroke-color','currentColor','important');el.style.setProperty('-webkit-font-smoothing','subpixel-antialiased','important');if(!isB){el.style.setProperty('font-weight','600','important');}}}}"
         "function ensureCEStyle(){ensureStyle();if(document.body&&document.body.isContentEditable&&!document.getElementById('__mm_ce')){var ce=document.createElement('style');ce.id='__mm_ce';ce.type='text/css';ce.appendChild(document.createTextNode('body,body *{font-family:'+f+' !important;}'));(document.head||document.documentElement).appendChild(ce);}}"
         "function scan(root){if(!root)return;if(document.body&&document.body.isContentEditable){ensureCEStyle();applyEl(document.body);return;}if(root.nodeType===3){if(re.test(root.nodeValue))applyEl(root.parentNode);return;}if(root.nodeType!==1)return;if(root.isContentEditable||root.contentEditable==='true'){ensureCEStyle();applyEl(root);return;}if((root.tagName==='INPUT'||root.tagName==='TEXTAREA')&&re.test(root.value||''))applyEl(root);var w=document.createTreeWalker(root,4,null,false),n;while(n=w.nextNode()){if(re.test(n.nodeValue))applyEl(n.parentNode);}var ins=root.querySelectorAll?root.querySelectorAll('input,textarea'):[];for(var i=0;i<ins.length;i++){if(re.test(ins[i].value||''))applyEl(ins[i]);}}"
         "window.__mmScan=function(){scan(document.body||document.documentElement);};"
@@ -2082,6 +2082,14 @@ static CFAttributedStringRef MMPatchAttributedStringIfNeeded(CFAttributedStringR
                     CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), CFSTR("NSFont"), (__bridge CFTypeRef)mmUI);
                     changed = YES;
                 }
+            }
+            if (!CFAttributedStringGetAttribute(mut, runStart, kCTStrokeWidthAttributeName, NULL) && !CFAttributedStringGetAttribute(mut, runStart, CFSTR("NSStrokeWidth"), NULL)) {
+                NSNumber *swNum = @(-1.8);
+                CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), kCTStrokeWidthAttributeName, (__bridge CFTypeRef)swNum);
+                if (preferUIFont || rawNSAttr) {
+                    CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), CFSTR("NSStrokeWidth"), (__bridge CFTypeRef)swNum);
+                }
+                changed = YES;
             }
         } else {
             idx++;
