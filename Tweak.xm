@@ -40,13 +40,13 @@ static void MMEnsureFontLoaded(void) {
 
         NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
         if (psStr.length > 0) {
-            attrs[(__bridge NSString *)kCTFontNameAttribute] = psStr;
+            [attrs setObject:psStr forKey:(__bridge NSString *)kCTFontNameAttribute];
         }
         if (kMMFontFamily.length > 0) {
-            attrs[(__bridge NSString *)kCTFontFamilyNameAttribute] = kMMFontFamily;
+            [attrs setObject:kMMFontFamily forKey:(__bridge NSString *)kCTFontFamilyNameAttribute];
         }
         if (fontURL) {
-            attrs[(__bridge NSString *)kCTFontURLAttribute] = fontURL;
+            [attrs setObject:fontURL forKey:(__bridge NSString *)kCTFontURLAttribute];
         }
         gMMFontDesc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
         if (!gMMFontDesc && gMMFontPSNameCF) {
@@ -108,13 +108,24 @@ static NSString *MMResolvedPSName(void) {
     return gMMFontPSNameCF ? (__bridge NSString *)gMMFontPSNameCF : kMMFontPSName;
 }
 
+static CGFloat MMAdjustedFontSize(CGFloat size) {
+    if (size <= 0.0) return 16.0;
+    if (size < 16.5) {
+        CGFloat boosted = size * 1.16;
+        if (boosted < size + 1.5) boosted = size + 1.5;
+        if (boosted > 18.0) boosted = 18.0;
+        return round(boosted * 2.0) / 2.0;
+    }
+    return size;
+}
+
 static UIFont *MMTargetUIFont(CGFloat size) {
     NSString *psName = MMResolvedPSName();
     if (psName.length == 0) return nil;
     CGFloat sz = (size > 0.0) ? size : 15.0;
     static pthread_mutex_t sUIFontLock = PTHREAD_MUTEX_INITIALIZER;
-    static CGFloat sUIFontSizes[16];
-    static UIFont * __strong sUIFontCache[16];
+    static CGFloat sUIFontSizes[32];
+    static UIFont * __strong sUIFontCache[32];
     static int sUIFontCount = 0;
     pthread_mutex_lock(&sUIFontLock);
     for (int i = 0; i < sUIFontCount; i++) {
@@ -137,7 +148,7 @@ static UIFont *MMTargetUIFont(CGFloat size) {
                 break;
             }
         }
-        if (!exists && sUIFontCount < 16) {
+        if (!exists && sUIFontCount < 32) {
             sUIFontSizes[sUIFontCount] = sz;
             sUIFontCache[sUIFontCount] = created;
             sUIFontCount++;
@@ -153,7 +164,8 @@ static UIFont *MMSubstituteUIFont(UIFont *font) {
     if (font && [font.fontName caseInsensitiveCompare:psName] == NSOrderedSame) {
         return font;
     }
-    UIFont *mm = MMTargetUIFont(font ? font.pointSize : 15.0);
+    CGFloat baseSz = font ? font.pointSize : 15.0;
+    UIFont *mm = MMTargetUIFont(MMAdjustedFontSize(baseSz));
     return mm ? mm : font;
 }
 
@@ -226,7 +238,9 @@ static void MMInjectWebFontHelper(id targetView, BOOL rescanOnly) {
     }
     id hookedFlag = [wv performSelector:@selector(stringByEvaluatingJavaScriptFromString:) withObject:@"window.__mmHooked?(document.body?(document.body.isContentEditable?'ce':'ok'):'nobody'):''"];
     if ([hookedFlag isKindOfClass:[NSString class]] && ([(NSString *)hookedFlag isEqualToString:@"ce"] || [(NSString *)hookedFlag isEqualToString:@"ok"])) {
-        [wv performSelector:@selector(stringByEvaluatingJavaScriptFromString:) withObject:@"if(window.__mmScan)window.__mmScan();"];
+        if (![(NSString *)hookedFlag isEqualToString:@"ce"]) {
+            [wv performSelector:@selector(stringByEvaluatingJavaScriptFromString:) withObject:@"if(window.__mmScan)window.__mmScan();"];
+        }
         objc_setAssociatedObject(targetView, "mmWebInjected", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
@@ -245,10 +259,10 @@ static void MMInjectWebFontHelper(id targetView, BOOL rescanOnly) {
         "function ensureStyle(){"
         "if(document.getElementById('__mm_ff'))return;"
         "var s=document.createElement('style');s.id='__mm_ff';s.type='text/css';"
-        "s.appendChild(document.createTextNode(\"@font-face{font-family:'MMWebFont';src:%@;}\"));"
+        "s.appendChild(document.createTextNode(\"@font-face{font-family:'MMWebFont';font-weight:normal;font-style:normal;src:%@;}@font-face{font-family:'MMWebFont';font-weight:bold;font-style:normal;src:%@;}\"));"
         "(document.head||document.documentElement).appendChild(s);"
         "}"
-        "function applyEl(el){if(!el||!el.style)return;if(el.tagName==='SCRIPT'||el.tagName==='STYLE')return;ensureStyle();if(!el.style.fontFamily||el.style.fontFamily.indexOf('MMWebFont')===-1){el.style.setProperty('font-family',f,'important');}}"
+        "function applyEl(el){if(!el||!el.style)return;if(el.tagName==='SCRIPT'||el.tagName==='STYLE'||el.tagName==='NOSCRIPT')return;ensureStyle();if(!el.style.fontFamily||el.style.fontFamily.indexOf('MMWebFont')===-1){el.style.setProperty('font-family',f,'important');}if(!el.getAttribute('data-mm-styled')&&!el.isContentEditable&&el.contentEditable!=='true'&&!(document.body&&document.body.isContentEditable)&&el.tagName!=='INPUT'&&el.tagName!=='TEXTAREA'){el.setAttribute('data-mm-styled','1');var p=el.parentNode,anc=false;while(p&&p.nodeType===1){if(p.getAttribute&&p.getAttribute('data-mm-styled')){anc=true;break;}p=p.parentNode;}var cs=window.getComputedStyle?window.getComputedStyle(el,null):null;if(cs){if(!anc){var sz=parseFloat(cs.fontSize);if(sz>0&&sz<20){var nsz=Math.min(22,Math.round(Math.max(sz*1.18,sz+2.0)*10)/10);if(nsz>sz+0.2){el.style.setProperty('font-size',nsz+'px','important');var lh=parseFloat(cs.lineHeight);if(lh>0&&lh<nsz*1.32){el.style.setProperty('line-height',(Math.round(nsz*1.36*10)/10)+'px','important');}}}}var fw=cs.fontWeight;var isB=(fw==='bold'||fw==='bolder'||parseInt(fw,10)>=600);var dpr=window.devicePixelRatio||1;var sw=isB?(dpr>=2?'0.45px':'0.30px'):(dpr>=2?'0.28px':'0.18px');el.style.setProperty('-webkit-text-stroke-width',sw,'important');el.style.setProperty('-webkit-text-stroke-color','currentColor','important');el.style.setProperty('-webkit-font-smoothing','subpixel-antialiased','important');if(!isB&&(fw==='normal'||fw==='400'||parseInt(fw,10)<400)){el.style.setProperty('font-weight','500','important');}}}}"
         "function ensureCEStyle(){ensureStyle();if(document.body&&document.body.isContentEditable&&!document.getElementById('__mm_ce')){var ce=document.createElement('style');ce.id='__mm_ce';ce.type='text/css';ce.appendChild(document.createTextNode('body,body *{font-family:'+f+' !important;}'));(document.head||document.documentElement).appendChild(ce);}}"
         "function scan(root){if(!root)return;if(document.body&&document.body.isContentEditable){ensureCEStyle();applyEl(document.body);return;}if(root.nodeType===3){if(re.test(root.nodeValue))applyEl(root.parentNode);return;}if(root.nodeType!==1)return;if(root.isContentEditable||root.contentEditable==='true'){ensureCEStyle();applyEl(root);return;}if((root.tagName==='INPUT'||root.tagName==='TEXTAREA')&&re.test(root.value||''))applyEl(root);var w=document.createTreeWalker(root,4,null,false),n;while(n=w.nextNode()){if(re.test(n.nodeValue))applyEl(n.parentNode);}var ins=root.querySelectorAll?root.querySelectorAll('input,textarea'):[];for(var i=0;i<ins.length;i++){if(re.test(ins[i].value||''))applyEl(ins[i]);}}"
         "window.__mmScan=function(){scan(document.body||document.documentElement);};"
@@ -263,6 +277,7 @@ static void MMInjectWebFontHelper(id targetView, BOOL rescanOnly) {
         "})();",
         escapedPS,
         escapedFam,
+        srcCSS,
         srcCSS
     ];
     id evalRes = [wv performSelector:@selector(stringByEvaluatingJavaScriptFromString:) withObject:js];
@@ -329,6 +344,10 @@ static unichar gMMRecentBuf[4] = {0, 0, 0, 0};
 static int gMMRecentLen = 0;
 static void *gMMRecentDelegate = NULL;
 static CFAbsoluteTime gMMRecentTime = 0;
+static BOOL gMMPendingE = NO;
+static BOOL gMMPendingRa = NO;
+static BOOL gMMPendingEBeforeRa = NO;
+static BOOL gMMCanSlideMedialIntoE = NO;
 
 static void MMRecentPushChar(unichar c) {
     if (gMMRecentLen < 4) {
@@ -346,11 +365,24 @@ static void MMNotifyBackspace(void) {
         gMMRecentLen--;
     }
     gMMRecentTime = CFAbsoluteTimeGetCurrent();
+    if (gMMPendingRa) {
+        gMMPendingRa = NO;
+        gMMPendingE = (gMMPendingEBeforeRa && gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x1031);
+        gMMPendingEBeforeRa = NO;
+    } else {
+        gMMPendingE = NO;
+        gMMPendingEBeforeRa = NO;
+    }
+    gMMCanSlideMedialIntoE = NO;
 }
 
 static void MMResetRecentBuffer(void) {
     gMMRecentLen = 0;
     gMMRecentTime = 0;
+    gMMPendingE = NO;
+    gMMPendingRa = NO;
+    gMMPendingEBeforeRa = NO;
+    gMMCanSlideMedialIntoE = NO;
 }
 
 static void MMInsertMyanmarText(NSString *text) {
@@ -366,7 +398,7 @@ static void MMInsertMyanmarText(NSString *text) {
     CFAbsoluteTime elapsedSinceLast = (gMMRecentTime > 0) ? (now - gMMRecentTime) : 999.0;
     void *delPtr = (__bridge void *)delegate;
     if ((delPtr && gMMRecentDelegate && delPtr != gMMRecentDelegate) || elapsedSinceLast > 8.0) {
-        gMMRecentLen = 0;
+        MMResetRecentBuffer();
     }
     if (delPtr) {
         gMMRecentDelegate = delPtr;
@@ -377,75 +409,77 @@ static void MMInsertMyanmarText(NSString *text) {
         unichar newChar = [text characterAtIndex:0];
         unichar prevChar = 0;
         unichar prev2Char = 0;
-        BOOL gotPrevFromInput = NO;
+        BOOL canReorderE = NO;
+        BOOL canSlideMedial = NO;
+        BOOL canReorderRa = NO;
+        BOOL canReorderEBeforeRa = NO;
+        BOOL needsContext = YES;
 
-        if (delegate && [delegate conformsToProtocol:@protocol(UITextInput)]) {
-            id<UITextInput> ti = (id<UITextInput>)delegate;
-            UITextRange *sel = ti.selectedTextRange;
-            if (sel && sel.start) {
-                UITextPosition *prevPos = [ti positionFromPosition:sel.start offset:-1];
-                if (prevPos) {
-                    UITextRange *prevRange = [ti textRangeFromPosition:prevPos toPosition:sel.start];
-                    NSString *prevStr = prevRange ? [ti textInRange:prevRange] : nil;
-                    if (prevStr.length == 1) {
-                        prevChar = [prevStr characterAtIndex:0];
-                        gotPrevFromInput = YES;
-                        UITextPosition *prev2Pos = [ti positionFromPosition:sel.start offset:-2];
-                        if (prev2Pos) {
-                            UITextRange *prev2Range = [ti textRangeFromPosition:prev2Pos toPosition:prevPos];
-                            NSString *prev2Str = prev2Range ? [ti textInRange:prev2Range] : nil;
-                            if (prev2Str.length == 1) {
-                                prev2Char = [prev2Str characterAtIndex:0];
+        if (needsContext) {
+            if (gMMRecentLen > 0) {
+                prevChar = gMMRecentBuf[gMMRecentLen - 1];
+                prev2Char = (gMMRecentLen >= 2) ? gMMRecentBuf[gMMRecentLen - 2] : 0;
+                canReorderE = (prevChar == 0x1031 && gMMPendingE);
+                canSlideMedial = (prevChar == 0x1031 && gMMCanSlideMedialIntoE);
+                canReorderRa = (prevChar == 0x103C && gMMPendingRa);
+                canReorderEBeforeRa = (prevChar == 0x103C && gMMPendingRa && prev2Char == 0x1031 && gMMPendingEBeforeRa);
+            } else if (delegate && [delegate conformsToProtocol:@protocol(UITextInput)]) {
+                id<UITextInput> ti = (id<UITextInput>)delegate;
+                UITextRange *sel = ti.selectedTextRange;
+                if (sel && sel.start) {
+                    UITextPosition *prevPos = [ti positionFromPosition:sel.start offset:-1];
+                    if (prevPos) {
+                        UITextRange *prevRange = [ti textRangeFromPosition:prevPos toPosition:sel.start];
+                        NSString *prevStr = prevRange ? [ti textInRange:prevRange] : nil;
+                        if (prevStr.length == 1) {
+                            prevChar = [prevStr characterAtIndex:0];
+                            UITextPosition *prev2Pos = [ti positionFromPosition:sel.start offset:-2];
+                            if (prev2Pos) {
+                                UITextRange *prev2Range = [ti textRangeFromPosition:prev2Pos toPosition:prevPos];
+                                NSString *prev2Str = prev2Range ? [ti textInRange:prev2Range] : nil;
+                                if (prev2Str.length == 1) {
+                                    prev2Char = [prev2Str characterAtIndex:0];
+                                }
                             }
                         }
                     }
                 }
+                canReorderE = (prevChar == 0x1031 && !(MMIsConsonant(prev2Char) || MMIsMedial(prev2Char)));
+                canSlideMedial = (prevChar == 0x1031 && (MMIsConsonant(prev2Char) || MMIsMedial(prev2Char)));
+                canReorderRa = (prevChar == 0x103C && !MMIsConsonant(prev2Char));
+                canReorderEBeforeRa = (prevChar == 0x103C && prev2Char == 0x1031 && !MMIsConsonant(prev2Char));
             }
-        }
 
-        // Fallback to recent input buffer when WebView/CKTextContentView lags or returns nil for UITextInput
-        BOOL useRecent = NO;
-        if (gMMRecentLen > 0) {
-            unichar recPrev = gMMRecentBuf[gMMRecentLen - 1];
-            if (!gotPrevFromInput) {
-                useRecent = YES;
-            } else if (prevChar != 0x1031 && prevChar != 0x103C && prevChar != 0x103A && elapsedSinceLast < 2.5 && (recPrev == 0x1031 || recPrev == 0x103C || recPrev == 0x103A)) {
-                useRecent = YES;
+            // Visual-order pending E vowel (U+1031) + Consonant -> Consonant + U+1031 (e.g. မ + ေ + လ + း -> မလေး)
+            // Already-paired E vowel (e.g. ေ + လ + င -> လေင) has gMMPendingE == NO so it stays with လ
+            if (canReorderE && MMIsConsonant(newChar)) {
+                [impl deleteFromInput];
+                [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x1031]];
+                if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x1031) gMMRecentLen--;
+                MMRecentPushChar(newChar);
+                MMRecentPushChar(0x1031);
+                gMMPendingE = NO;
+                gMMPendingRa = NO;
+                gMMPendingEBeforeRa = NO;
+                gMMCanSlideMedialIntoE = YES;
+                return;
             }
-        }
-        if (useRecent) {
-            prevChar = gMMRecentBuf[gMMRecentLen - 1];
-            prev2Char = (gMMRecentLen >= 2) ? gMMRecentBuf[gMMRecentLen - 2] : 0;
-        } else if (prev2Char == 0 && gMMRecentLen >= 2 && gMMRecentBuf[gMMRecentLen - 1] == prevChar) {
-            prev2Char = gMMRecentBuf[gMMRecentLen - 2];
-        }
-
-        // Visual-order E vowel (U+1031) + Consonant -> Consonant + U+1031
-        // Only reorder when U+1031 is NOT already attached to a preceding consonant or medial (e.g. လေ + င -> လေင)
-        if (prevChar == 0x1031 && MMIsConsonant(newChar) && !(MMIsConsonant(prev2Char) || MMIsMedial(prev2Char))) {
-            [impl deleteFromInput];
-            [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x1031]];
-            if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x1031) gMMRecentLen--;
-            MMRecentPushChar(newChar);
-            MMRecentPushChar(0x1031);
-            return;
-        }
-        // Medial after U+1031 -> slide medial before U+1031
-        if (prevChar == 0x1031 && MMIsMedial(newChar) && (MMIsConsonant(prev2Char) || MMIsMedial(prev2Char))) {
-            [impl deleteFromInput];
-            [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x1031]];
-            if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x1031) gMMRecentLen--;
-            MMRecentPushChar(newChar);
-            MMRecentPushChar(0x1031);
-            return;
-        }
-        // Medial Ra (U+103C) typed before Consonant -> Consonant + U+103C (or U+1031+U+103C+C -> C+U+103C+U+1031)
-        // Only reorder when U+103C is NOT already attached to a preceding consonant (e.g. ခြ + င -> ခြင)
-        if (prevChar == 0x103C && MMIsConsonant(newChar) && !MMIsConsonant(prev2Char)) {
-            if (prev2Char == 0x1031) {
-                unichar prev3Char = (gMMRecentLen >= 3 && gMMRecentBuf[gMMRecentLen - 1] == 0x103C && gMMRecentBuf[gMMRecentLen - 2] == 0x1031)
-                    ? gMMRecentBuf[gMMRecentLen - 3] : 0;
-                if (!(MMIsConsonant(prev3Char) || MMIsMedial(prev3Char))) {
+            // Medial after paired U+1031 -> slide medial before U+1031 (e.g. ေ + က + ြ -> ကြေ)
+            if (canSlideMedial && MMIsMedial(newChar)) {
+                [impl deleteFromInput];
+                [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x1031]];
+                if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x1031) gMMRecentLen--;
+                MMRecentPushChar(newChar);
+                MMRecentPushChar(0x1031);
+                gMMPendingE = NO;
+                gMMPendingRa = NO;
+                gMMPendingEBeforeRa = NO;
+                gMMCanSlideMedialIntoE = YES;
+                return;
+            }
+            // Visual-order pending Medial Ra (U+103C) + Consonant -> Consonant + U+103C (or E+Ra+C -> C+Ra+E)
+            if (canReorderRa && MMIsConsonant(newChar)) {
+                if (canReorderEBeforeRa) {
                     [impl deleteFromInput];
                     [impl deleteFromInput];
                     [impl addInputString:[NSString stringWithFormat:@"%C%C%C", newChar, (unichar)0x103C, (unichar)0x1031]];
@@ -455,29 +489,62 @@ static void MMInsertMyanmarText(NSString *text) {
                     MMRecentPushChar(newChar);
                     MMRecentPushChar(0x103C);
                     MMRecentPushChar(0x1031);
+                    gMMPendingE = NO;
+                    gMMPendingRa = NO;
+                    gMMPendingEBeforeRa = NO;
+                    gMMCanSlideMedialIntoE = YES;
                     return;
                 }
+                [impl deleteFromInput];
+                [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x103C]];
+                if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x103C) gMMRecentLen--;
+                MMRecentPushChar(newChar);
+                MMRecentPushChar(0x103C);
+                gMMPendingE = NO;
+                gMMPendingRa = NO;
+                gMMPendingEBeforeRa = NO;
+                gMMCanSlideMedialIntoE = NO;
+                return;
             }
-            [impl deleteFromInput];
-            [impl addInputString:[NSString stringWithFormat:@"%C%C", newChar, (unichar)0x103C]];
-            if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x103C) gMMRecentLen--;
-            MMRecentPushChar(newChar);
-            MMRecentPushChar(0x103C);
-            return;
-        }
-        // Asat (U+103A) + Dot Below (U+1037) -> U+1037 + U+103A
-        if (prevChar == 0x103A && newChar == 0x1037) {
-            [impl deleteFromInput];
-            [impl addInputString:@"\u1037\u103A"];
-            if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x103A) gMMRecentLen--;
-            MMRecentPushChar(0x1037);
-            MMRecentPushChar(0x103A);
-            return;
+            // Asat (U+103A) + Dot Below (U+1037) -> U+1037 + U+103A
+            if (prevChar == 0x103A && newChar == 0x1037) {
+                [impl deleteFromInput];
+                [impl addInputString:@"\u1037\u103A"];
+                if (gMMRecentLen > 0 && gMMRecentBuf[gMMRecentLen - 1] == 0x103A) gMMRecentLen--;
+                MMRecentPushChar(0x1037);
+                MMRecentPushChar(0x103A);
+                gMMPendingE = NO;
+                gMMPendingRa = NO;
+                gMMPendingEBeforeRa = NO;
+                gMMCanSlideMedialIntoE = NO;
+                return;
+            }
         }
 
+        if (newChar == 0x1031) {
+            gMMPendingE = YES;
+            gMMPendingRa = NO;
+            gMMPendingEBeforeRa = NO;
+            gMMCanSlideMedialIntoE = NO;
+        } else if (newChar == 0x103C) {
+            BOOL hadPendingE = (gMMPendingE && prevChar == 0x1031);
+            gMMPendingEBeforeRa = hadPendingE;
+            gMMPendingE = NO;
+            gMMPendingRa = hadPendingE || !(MMIsConsonant(prevChar) || MMIsMedial(prevChar));
+            gMMCanSlideMedialIntoE = NO;
+        } else {
+            gMMPendingE = NO;
+            gMMPendingRa = NO;
+            gMMPendingEBeforeRa = NO;
+            gMMCanSlideMedialIntoE = NO;
+        }
         MMRecentPushChar(newChar);
     } else {
         gMMRecentLen = 0;
+        gMMPendingE = NO;
+        gMMPendingRa = NO;
+        gMMPendingEBeforeRa = NO;
+        gMMCanSlideMedialIntoE = NO;
     }
 
     [impl addInputString:text];
@@ -588,6 +655,8 @@ static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFl
 @interface MMKeyboardOverlayView : UIView <UIInputViewAudioFeedback>
 @property (nonatomic, assign) NSInteger layerIndex; // 0 = normal, 1 = shift, 2 = symbols
 @end
+
+static void MMUpdateLayoutOverlay(UIKeyboardLayoutStar *layout);
 
 @implementation MMKeyboardOverlayView {
     CGSize _lastBuiltSize;
@@ -851,10 +920,10 @@ static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFl
     UIColor *shadowCol = [UIColor blackColor];
 
     for (NSUInteger r = 0; r < rows.count; r++) {
-        NSArray<NSDictionary *> *row = rows[r];
+        NSArray<NSDictionary *> *row = [rows objectAtIndex:r];
         CGFloat totalFlex = 0.0;
         for (NSDictionary *k in row) {
-            totalFlex += [k[@"w"] floatValue];
+            totalFlex += [[k objectForKey:@"w"] floatValue];
         }
 
         CGFloat usableWidth = width - (outerPadX * 2.0) - (gapX * (row.count - 1));
@@ -862,10 +931,10 @@ static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFl
         CGFloat y = outerPadY + r * (rowHeight + gapY);
 
         for (NSUInteger c = 0; c < row.count; c++) {
-            NSDictionary *k = row[c];
-            CGFloat flex = [k[@"w"] floatValue];
+            NSDictionary *k = [row objectAtIndex:c];
+            CGFloat flex = [[k objectForKey:@"w"] floatValue];
             CGFloat kw = (totalFlex > 0.0) ? (usableWidth * (flex / totalFlex)) : 26.0;
-            NSInteger ktype = [k[@"t"] integerValue];
+            NSInteger ktype = [[k objectForKey:@"t"] integerValue];
 
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
             btn.frame = CGRectMake(floorf(x), floorf(y), floorf(kw), floorf(rowHeight));
@@ -905,7 +974,7 @@ static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFl
 
             UIImage *customKeyImg = nil;
             if (ktype == 0) {
-                NSString *outStr = k[@"o"];
+                NSString *outStr = [k objectForKey:@"o"];
                 if (outStr.length == 1) {
                     unichar outCh = [outStr characterAtIndex:0];
                     if (outCh == 0x103C || outCh == 0x102F || outCh == 0x1030) {
@@ -916,9 +985,9 @@ static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFl
             if (customKeyImg) {
                 [btn setImage:customKeyImg forState:UIControlStateNormal];
                 btn.adjustsImageWhenHighlighted = NO;
-                btn.accessibilityLabel = k[@"l"];
+                btn.accessibilityLabel = [k objectForKey:@"l"];
             } else {
-                [btn setTitle:k[@"l"] forState:UIControlStateNormal];
+                [btn setTitle:[k objectForKey:@"l"] forState:UIControlStateNormal];
             }
             objc_setAssociatedObject(btn, "mmKeyDef", k, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(btn, "mmBaseBg", baseBg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -967,7 +1036,7 @@ static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFl
 - (void)onKeyTouchDown:(UIButton *)sender {
     MMPlayKeyClickSound();
     NSDictionary *k = objc_getAssociatedObject(sender, "mmKeyDef");
-    NSInteger ktype = [k[@"t"] integerValue];
+    NSInteger ktype = [[k objectForKey:@"t"] integerValue];
     BOOL isAction = (ktype != 0 && ktype != 5);
     sender.backgroundColor = isAction
         ? [UIColor colorWithRed:0.50 green:0.54 blue:0.60 alpha:1.0]
@@ -1006,13 +1075,13 @@ static UIImage *MMRenderCombiningKeyImage(unichar markChar, CGSize btnSize, CGFl
     NSDictionary *k = objc_getAssociatedObject(sender, "mmKeyDef");
     if (!k) return;
 
-    NSInteger ktype = [k[@"t"] integerValue];
+    NSInteger ktype = [[k objectForKey:@"t"] integerValue];
     if (ktype == 2) {
         // Already deleted on TouchDown
         return;
     }
 
-    NSString *output = k[@"o"];
+    NSString *output = [k objectForKey:@"o"];
     UIKeyboardImpl *impl = [UIKeyboardImpl activeInstance];
 
     if (ktype == 1) {
@@ -1744,7 +1813,7 @@ static CTFontRef MMCreateMyanmarCTFont(CTFontRef currentFont) {
         }
     }
     CGFloat size = currentFont ? CTFontGetSize(currentFont) : 16.0;
-    if (size <= 0.0) size = 16.0;
+    size = MMAdjustedFontSize(size);
     return CTFontCreateWithGraphicsFont(gMMCGFont, size, NULL, NULL);
 }
 
@@ -1999,6 +2068,7 @@ static CFAttributedStringRef MMPatchAttributedStringIfNeeded(CFAttributedStringR
             if (fontSize <= 0.0) fontSize = defaultSz;
 
             if (!ctAlready) {
+                fontSize = MMAdjustedFontSize(fontSize);
                 CTFontRef mmFont = CTFontCreateWithGraphicsFont(gMMCGFont, fontSize, NULL, NULL);
                 if (mmFont) {
                     CFAttributedStringSetAttribute(mut, CFRangeMake(runStart, runLen), kCTFontAttributeName, mmFont);
